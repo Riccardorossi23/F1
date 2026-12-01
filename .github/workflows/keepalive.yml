@@ -1,0 +1,25 @@
+# Tiene sveglio il sito F1 su Render (piano gratuito) negli orari di utilizzo.
+# Da mettere nel repo F1 in: .github/workflows/keepalive.yml
+#
+# Orari in UTC (ora italiana invernale = UTC+1):
+#   ping dalle 8:50 alle 18:20 → sito pronto dalle ~8:51 e acceso fino a ~18:35
+# Con l'ora legale (fine marzo–fine ottobre) gli orari reali slittano di +1 ora:
+#   in quel periodo togli 1 a tutte le ore qui sotto (6 / 7-15 / 16).
+
+name: Keep F1 awake
+
+on:
+  schedule:
+    - cron: "50 7 * * *"         # 8:50 → risveglio prima delle 9:00
+    - cron: "*/10 8-16 * * *"    # 9:00–17:50 ogni 10 minuti
+    - cron: "0,10,20 17 * * *"   # 18:00, 18:10, 18:20
+  workflow_dispatch:             # avvio manuale per provarlo dalla scheda Actions
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping del sito
+        run: |
+          curl -sS -o /dev/null -w "HTTP %{http_code}\n" --max-time 90 \
+            "https://f1-rossi.onrender.com/login.html" || true
