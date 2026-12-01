@@ -1,25 +1,38 @@
-# Tiene sveglio il sito F1 su Render (piano gratuito) negli orari di utilizzo.
-# Da mettere nel repo F1 in: .github/workflows/keepalive.yml
-#
-# Orari in UTC (ora italiana invernale = UTC+1):
-#   ping dalle 8:50 alle 18:20 → sito pronto dalle ~8:51 e acceso fino a ~18:35
-# Con l'ora legale (fine marzo–fine ottobre) gli orari reali slittano di +1 ora:
-#   in quel periodo togli 1 a tutte le ore qui sotto (6 / 7-15 / 16).
-
+# Tiene sveglio il sito F1 su Render (piano gratuito) e il suo database, negli orari di utilizzo:
+# dalle 8:50 alle 18:30 ora italiana, ogni 10 minuti. Funziona sia con l'ora legale sia con quella solare:
+# GitHub conta in UTC, quindi si parte presto (06:00-17:59 UTC) e il passo "Controllo l'orario"
+# decide se in Italia è davvero tra le 8:50 e le 18:30.
+# Per cambiare gli orari modifica i due numeri 0850 e 1830 qui sotto.
 name: Keep F1 awake
 
 on:
   schedule:
-    - cron: "50 7 * * *"         # 8:50 → risveglio prima delle 9:00
-    - cron: "*/10 8-16 * * *"    # 9:00–17:50 ogni 10 minuti
-    - cron: "0,10,20 17 * * *"   # 18:00, 18:10, 18:20
-  workflow_dispatch:             # avvio manuale per provarlo dalla scheda Actions
+    - cron: '*/10 6-17 * * *'
+  workflow_dispatch: {}   # avvio manuale per provarlo dalla scheda Actions
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Ping del sito
+      - name: Controllo l'orario
+        id: ora
         run: |
-          curl -sS -o /dev/null -w "HTTP %{http_code}\n" --max-time 90 \
-            "https://f1-rossi.onrender.com/login.html" || true
+          ORA=$(TZ=Europe/Rome date +%H%M)
+          echo "Ora italiana: $ORA"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "$ORA" -ge 0850 ] && [ "$ORA" -le 1830 ]; }; then
+            echo "vai=si" >> "$GITHUB_OUTPUT"
+          else
+            echo "vai=no" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Visito il sito
+        if: steps.ora.outputs.vai == 'si'
+        run: |
+          # Un sito che si risveglia può metterci più di un minuto: si riprova fino a 4 volte.
+          for i in 1 2 3 4; do
+            CODE=$(curl -s -o /dev/null -m 100 -w "%{http_code}" "https://f1-rossi.onrender.com/health/db" || true)
+            echo "Tentativo $i: risposta $CODE"
+            [ "$CODE" = "200" ] && exit 0
+            sleep 15
+          done
+          echo "Il sito non ha risposto bene (ultima risposta: $CODE)"; exit 1

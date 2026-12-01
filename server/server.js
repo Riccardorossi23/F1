@@ -10,17 +10,51 @@ app.use(express.static(path.join(__dirname,'..', 'public')));
 // Le credenziali si leggono da server/.env (vedi .env.example).
 // Se .env non esiste, vengono usati questi valori di default,
 // che corrispondono a quelli creati da database/schema.sql.
-const db = mysql.createConnection({
+const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 3306,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'f1',
-    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined
-});
-db.connect(err => {
-    if (err) throw err;
-    console.log('Connesso al database f1');
+    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
+    connectTimeout: 20000
+};
+
+// La connessione al database si rifà da sola: se il database è addormentato, in manutenzione o chiude
+// la connessione perché è rimasta ferma, il sito NON si spegne (prima: "throw err" faceva cadere tutto
+// e Render ripartiva in continuazione, così il sito sembrava "addormentato").
+let db;
+let dbOk = false;
+function connectDb() {
+    const conn = mysql.createConnection(dbConfig);
+    db = conn;
+    conn.connect(err => {
+        if (err) {
+            dbOk = false;
+            console.error('Database non raggiungibile, riprovo tra 5 secondi:', err.code || err.message);
+            return setTimeout(connectDb, 5000);
+        }
+        dbOk = true;
+        console.log('Connesso al database f1');
+    });
+    conn.on('error', err => {
+        console.error('Errore database:', err.code || err.message);
+        if (err.fatal) {
+            dbOk = false;
+            setTimeout(connectDb, 2000);
+        }
+    });
+}
+connectDb();
+
+// Per i controlli automatici (Render e GitHub): /health risponde subito anche se il database dorme,
+// /health/db prova anche il database (e lo tiene sveglio).
+app.get('/health', (req, res) => res.json({ status: 'ok', database: dbOk }));
+app.get('/health/db', (req, res) => {
+    db.query('SELECT 1', err => {
+        if (err) return res.status(503).json({ status: 'database_non_raggiungibile' });
+        res.json({ status: 'ok' });
+    });
 });
 
 app.get('/', (req, res) => {
